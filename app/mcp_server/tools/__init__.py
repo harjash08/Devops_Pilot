@@ -4,21 +4,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import BaseModel
-from sqlalchemy import desc, select
 
 from app.core.exceptions import AuthenticationError, DevOpsPilotError
 from app.core.logging import get_logger
-from app.database.models import GitHubAccount, OAuthCredential
 from app.database.repositories import RepositoryStore
-from app.integrations.github.client import GitHubClient
-from app.security.encryption import SecretEncryptor
 from app.security.redaction import redact_secrets
-from app.services.container import ServiceContainer, build_container
+from app.services.container import ServiceContainer
 
 logger = get_logger(__name__)
 

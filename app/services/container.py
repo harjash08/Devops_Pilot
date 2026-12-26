@@ -40,7 +40,7 @@ class ServiceContainer:
     code_review_service: CodeReviewService
     ci_service: CIService
 
-    def for_user(self, user_id: str) -> "ServiceContainer":
+    def for_user(self, user_id: str) -> ServiceContainer:
         """Build services using the authenticated user's GitHub credentials."""
 
         credential_service = GitHubCredentialService(
