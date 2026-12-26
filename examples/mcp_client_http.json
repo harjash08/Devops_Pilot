@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "devopspilot": {
+      "url": "http://localhost:8001/mcp",
+      "headers": {
+        "Authorization": "Bearer your_api_auth_token_here"
+      }
+    }
+  }
+}
