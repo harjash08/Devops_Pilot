@@ -5,20 +5,22 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-
+from app.api.routes.mcp_oauth import get_db, get_authenticated_user
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
-
+from app.core.config import get_settings
 from app.api.dependencies import get_container
 from app.core.exceptions import AuthenticationError
 from app.database.models import GitHubAccount, OAuthCredential, User
 from app.security.authentication import AuthContext, verify_bearer_token
 from app.security.encryption import SecretEncryptor
 from app.services.container import ServiceContainer
-
+from fastapi import Depends
+from sqlalchemy import select
+from app.database.models import GitHubAccount, OAuthCredential
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
@@ -406,3 +408,164 @@ async def github_app_setup(
         "status": "received",
         "note": "Installation persistence will be implemented with the GitHub installation model.",
     }
+
+@router.get("/github/status")
+async def github_status(
+    current_user=Depends(get_authenticated_user),
+    db=Depends(get_db),
+):
+    account = db.scalar(
+        select(GitHubAccount).where(
+            GitHubAccount.user_id == current_user.id
+        )
+    )
+
+    if account is None:
+        return {
+            "connected": False,
+            "github_username": None,
+        }
+
+    return {
+        "connected": True,
+        "github_username": account.login,
+    }
+
+
+@router.get("/github/login")
+def github_login(request: Request):
+    settings = get_settings()
+
+    state = secrets.token_urlsafe(32)
+
+    request.session["github_login_state"] = state
+
+    params = {
+        "client_id": settings.github_client_id,
+        "redirect_uri": settings.github_mcp_redirect_uri,
+        "scope": "repo read:org",
+        "state": state,
+    }
+
+    return RedirectResponse(
+        "https://github.com/login/oauth/authorize?"
+        + urlencode(params)
+    )
+
+
+@router.get("/github/login/callback")
+async def github_login_callback(
+    request: Request,
+    code: str,
+    state: str,
+):
+    settings = get_settings()
+
+    expected_state = request.session.pop(
+        "github_login_state", None
+    )
+
+    if not expected_state or not secrets.compare_digest(
+        expected_state, state
+    ):
+        raise HTTPException(400, "Invalid OAuth state")
+
+    async with httpx.AsyncClient(timeout=20) as client:
+
+        token_response = await client.post(
+            "https://github.com/login/oauth/access_token",
+            data={
+                "client_id": settings.github_client_id,
+                "client_secret": settings.github_client_secret.get_secret_value(),
+                "code": code,
+                "redirect_uri": settings.github_mcp_redirect_uri,
+            },
+            headers={"Accept": "application/json"},
+        )
+
+        token_response.raise_for_status()
+        token_data = token_response.json()
+
+        github_token = token_data.get("access_token")
+
+        if not github_token:
+            raise HTTPException(400, "GitHub token exchange failed")
+
+        profile_response = await client.get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"Bearer {github_token}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+
+        profile_response.raise_for_status()
+        profile = profile_response.json()
+
+    container = request.app.state.container
+    encryptor = SecretEncryptor(settings.encryption_key)
+
+    with container.db.session() as db:
+
+        account = db.scalar(
+            select(GitHubAccount).where(
+                GitHubAccount.github_user_id == str(profile["id"])
+            )
+        )
+
+        if account:
+            user = db.get(User, account.user_id)
+
+            if not user or not user.is_active:
+                raise HTTPException(403, "Account inactive")
+
+        else:
+            user = User(
+                id=str(uuid.uuid4()),
+                display_name=profile["login"],
+                is_active=True,
+            )
+            db.add(user)
+            db.flush()
+
+            account = GitHubAccount(
+                user_id=user.id,
+                github_user_id=str(profile["id"]),
+                login=profile["login"],
+            )
+            db.add(account)
+            db.flush()
+
+        credential = db.scalar(
+            select(OAuthCredential).where(
+                OAuthCredential.github_account_id == account.id,
+                OAuthCredential.provider == "github",
+            )
+        )
+
+        encrypted_token = encryptor.encrypt(github_token)
+
+        if credential:
+            credential.encrypted_access_token = encrypted_token
+            credential.scopes = token_data.get("scope", "").split(",")
+        else:
+            db.add(
+                OAuthCredential(
+                    github_account_id=account.id,
+                    provider="github",
+                    encrypted_access_token=encrypted_token,
+                    encrypted_refresh_token=None,
+                    scopes=token_data.get("scope", "").split(","),
+                    expires_at=None,
+                )
+            )
+
+        authenticated_user_id = user.id
+
+    request.session.clear()
+    request.session["devopspilot_user_id"] = authenticated_user_id
+
+    return RedirectResponse(
+        settings.mcp_authorization_success_url,
+        status_code=303,
+    )

@@ -11,6 +11,7 @@ from fastapi import (
     HTTPException,
     Request,
 )
+from sqlalchemy import select
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -19,6 +20,23 @@ from app.core.exceptions import AuthenticationError
 from app.database.models import User
 from app.security.authentication import verify_bearer_token
 from app.services.mcp_oauth_service import MCPOAuthService, OAuthError
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+
+import httpx
+
+from fastapi import Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.database.models import (
+    User,
+    GitHubAccount,
+    OAuthCredential,
+)
+from app.security.encryption import SecretEncryptor
+
 
 router = APIRouter(tags=["MCP OAuth"])
 
@@ -42,59 +60,228 @@ def get_db(request: Request) -> Generator[Session, None, None]:
 
 
 def get_authenticated_user(request: Request) -> str:
+    user_id = request.session.get("devopspilot_user_id")
+
+    if not user_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Please authenticate with GitHub first.",
+        )
+
+    container = request.app.state.container
+
+    with container.db.session() as db:
+        user = db.get(User, user_id)
+
+        if user is None or not user.is_active:
+            request.session.clear()
+            raise HTTPException(401, "User not found or inactive")
+
+    return user_id
+
+@router.get("/oauth/github/start")
+def github_login_start(request: Request):
     container = request.app.state.container
     settings = container.settings
 
-    authorization = request.headers.get("Authorization")
+    state = secrets.token_urlsafe(32)
 
-    # Development-only local authentication.
-    if not authorization and settings.app_env == "development":
-        user_id = "local-dev"
+    # Preserve the original MCP authorization request.
+    pending = request.session.get("pending_oauth")
 
-        with container.db.session() as db:
-            user = db.get(User, user_id)
+    if not pending:
+        raise HTTPException(400, "MCP authorization request is missing")
 
-            if user is None:
-                user = User(
-                    id=user_id,
-                    display_name="Local Developer",
-                    is_active=True,
-                )
-                db.add(user)
-                db.flush()
+    request.session["github_login_state"] = state
 
-            if not user.is_active:
-                raise HTTPException(401, "User is inactive")
+    params = {
+        "client_id": settings.github_client_id,
+        "redirect_uri": settings.github_mcp_redirect_uri,
+        "scope": "repo read:org",
+        "state": state,
+    }
 
-        return user_id
+    return RedirectResponse(
+        "https://github.com/login/oauth/authorize?"
+        + urlencode(params),
+        status_code=302,
+    )
 
-    # Normal JWT/API bearer authentication.
-    try:
-        auth = verify_bearer_token(authorization, settings)
 
-    except AuthenticationError as exc:
-        raise HTTPException(
-            status_code=401,
-            detail=exc.message,
-        ) from exc
+@router.get("/oauth/github/callback")
+async def github_login_callback(
+    request: Request,
+    code: str,
+    state: str,
+):
+    container = request.app.state.container
+    settings = container.settings
 
-    if auth.user_id == "api-client":
-        raise HTTPException(
-            status_code=403,
-            detail="A user-specific identity is required",
+    expected_state = request.session.pop("github_login_state", None)
+
+    if not expected_state or not secrets.compare_digest(
+        expected_state, state
+    ):
+        raise HTTPException(400, "Invalid or expired OAuth state")
+
+    # Exchange GitHub authorization code.
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        token_response = await client.post(
+            "https://github.com/login/oauth/access_token",
+            data={
+                "client_id": settings.github_client_id,
+                "client_secret": settings.github_client_secret,
+                "code": code,
+                "redirect_uri": settings.github_mcp_redirect_uri,
+            },
+            headers={"Accept": "application/json"},
         )
 
+        token_response.raise_for_status()
+        token_data = token_response.json()
+
+        access_token = token_data.get("access_token")
+
+        if not access_token:
+            raise HTTPException(400, "GitHub authentication failed")
+
+        # Retrieve GitHub identity.
+        profile_response = await client.get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+
+        profile_response.raise_for_status()
+        profile = profile_response.json()
+
+    github_user_id = str(profile["id"])
+    github_login = profile["login"]
+
+    encryptor = SecretEncryptor(settings.encryption_key)
+
+    # Find or create the DevOpsPilot user.
     with container.db.session() as db:
-        user = db.get(User, auth.user_id)
-
-        if user is None or not user.is_active:
-            raise HTTPException(
-                status_code=401,
-                detail="User not found or inactive",
+        account = db.scalar(
+            select(GitHubAccount).where(
+                GitHubAccount.github_user_id == github_user_id
             )
+        )
 
-    return auth.user_id
+        if account:
+            user = db.get(User, account.user_id)
 
+            if user is None or not user.is_active:
+                raise HTTPException(403, "Account is inactive")
+
+        else:
+            user = User(
+                id=str(uuid.uuid4()),
+                display_name=github_login,
+                is_active=True,
+            )
+            db.add(user)
+            db.flush()
+
+            account = GitHubAccount(
+                user_id=user.id,
+                github_user_id=github_user_id,
+                login=github_login,
+            )
+            db.add(account)
+            db.flush()
+
+        # Save or update GitHub credentials.
+        credential = db.scalar(
+            select(OAuthCredential).where(
+                OAuthCredential.github_account_id == account.id,
+                OAuthCredential.provider == "github",
+            )
+        )
+
+        encrypted_token = encryptor.encrypt(access_token)
+
+        if credential:
+            credential.encrypted_access_token = encrypted_token
+            credential.scopes = token_data.get("scope", "").split(",")
+        else:
+            credential = OAuthCredential(
+                github_account_id=account.id,
+                provider="github",
+                encrypted_access_token=encrypted_token,
+                encrypted_refresh_token=None,
+                scopes=token_data.get("scope", "").split(","),
+                expires_at=None,
+            )
+            db.add(credential)
+
+        db.flush()
+
+        authenticated_user_id = user.id
+
+    # Establish the authenticated DevOpsPilot session.
+    request.session.clear()
+    request.session["devopspilot_user_id"] = authenticated_user_id
+
+    # Return to the MCP authorization request.
+    return RedirectResponse(
+        "/oauth/authorize/continue",
+        status_code=303,
+    )
+
+
+@router.get("/oauth/authorize/continue")
+def continue_authorization(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    user_id = request.session.get("devopspilot_user_id")
+
+    if not user_id:
+        raise HTTPException(401, "GitHub authentication required")
+
+    pending = request.session.get("pending_oauth")
+
+    if not pending:
+        raise HTTPException(400, "Authorization request expired")
+
+    user = db.get(User, user_id)
+
+    if user is None or not user.is_active:
+        raise HTTPException(401, "Invalid user")
+
+    from app.database.models import MCPOAuthClient
+
+    client = db.scalar(
+        select(MCPOAuthClient).where(
+            MCPOAuthClient.client_id == pending["client_id"],
+            MCPOAuthClient.is_active.is_(True),
+        )
+    )
+
+    if not client:
+        raise HTTPException(400, "Invalid OAuth client")
+
+    return HTMLResponse(
+        f"""
+        <html>
+        <body>
+            <h2>Authorize {client.client_name}</h2>
+            <p>Signed in as {user.display_name}</p>
+            <form method="post" action="/oauth/authorize/consent">
+                <button type="submit" name="decision" value="approve">
+                    Authorize
+                </button>
+                <button type="submit" name="decision" value="deny">
+                    Deny
+                </button>
+            </form>
+        </body>
+        </html>
+        """
+    )
 
 # --------------------------------------------------
 # Request Schemas
@@ -225,7 +412,6 @@ def authorize(
     code_challenge: str,
     code_challenge_method: str = "S256",
     state: str | None = None,
-    user_id: str = Depends(get_authenticated_user),
     db: Session = Depends(get_db),
 ):
     if response_type != "code":
@@ -244,6 +430,20 @@ def authorize(
 
     if not client:
         raise HTTPException(400, "Invalid client")
+
+    if not request.session.get("devopspilot_user_id"):
+        request.session["pending_oauth"] = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_challenge": code_challenge,
+            "code_challenge_method": code_challenge_method,
+            "state": state,
+        }
+
+        return RedirectResponse(
+            "/oauth/github/start",
+            status_code=303,
+        )
 
     if redirect_uri not in client.redirect_uris:
         raise HTTPException(400, "Invalid redirect URI")

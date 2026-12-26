@@ -29,7 +29,8 @@ class Settings(BaseSettings):
     app_host: str = "127.0.0.1"
     app_port: int = 8002
     log_level: str = "INFO"
-
+    github_mcp_redirect_uri: str
+    mcp_authorization_success_url: str
     # MCP server transport
     mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
     mcp_host: str = "127.0.0.1"

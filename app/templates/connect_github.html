@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Connect GitHub - DevOpsPilot</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #101827;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .card {
+            background: #1e293b;
+            padding: 40px;
+            border-radius: 14px;
+            text-align: center;
+            max-width: 420px;
+        }
+
+        button {
+            background: #238636;
+            color: white;
+            border: 0;
+            padding: 14px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>DevOpsPilot</h1>
+        <h2>Connect your GitHub account</h2>
+
+        <p>
+            Connect GitHub to allow Claude to access your repositories,
+            analyze code, and review pull requests.
+        </p>
+
+        <button onclick="connectGitHub()">
+            Connect GitHub
+        </button>
+    </div>
+
+    <script>
+        function connectGitHub() {
+            window.location.href = "/auth/github/start";
+        }
+    </script>
+</body>
+</html>
