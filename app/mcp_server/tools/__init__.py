@@ -42,52 +42,7 @@ def _build_user_container(
 ) -> ServiceContainer:
     """Build services using the authenticated user's GitHub credential."""
 
-    with container.db.session() as session:
-        credential = session.scalar(
-            select(OAuthCredential)
-            .join(
-                GitHubAccount,
-                OAuthCredential.github_account_id == GitHubAccount.id,
-            )
-            .where(
-                GitHubAccount.user_id == user_id,
-                OAuthCredential.provider == "github",
-            )
-            .order_by(desc(OAuthCredential.created_at))
-            .limit(1)
-        )
-
-        if credential is None:
-            raise AuthenticationError("No GitHub account is connected to your DevOpsPilot account.")
-
-        encrypted_token = credential.encrypted_access_token
-        expires_at = credential.expires_at
-
-        if expires_at is not None:
-            if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=UTC)
-
-            if expires_at <= datetime.now(UTC):
-                raise AuthenticationError(
-                    "Your GitHub access token has expired. Reconnect your GitHub account."
-                )
-
-    encryptor = SecretEncryptor(container.settings.encryption_key)
-    github_token = encryptor.decrypt(encrypted_token)
-
-    github_client = GitHubClient(
-        token=github_token,
-        base_url=container.settings.github_api_base_url,
-        timeout_seconds=container.settings.github_timeout_seconds,
-    )
-
-    return build_container(
-        settings=container.settings,
-        github_client=github_client,
-        llm_provider=container.llm_provider,
-        db=container.db,
-        init_db=False,
-    )
+    return container.for_user(user_id)
 
 
 async def run_tool_safely[T](
