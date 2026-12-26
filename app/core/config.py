@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     "http://localhost:8002/auth/github/login/callback"
 )
 
-    mcp_authorization_success_url: str = "http://localhost:8002/"
+    mcp_authorization_success_url: str = "https://devops-pilot-nvwj.onrender.com/"
     # MCP server transport
     mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
     mcp_host: str = "127.0.0.1"
