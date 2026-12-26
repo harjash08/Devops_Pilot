@@ -26,13 +26,13 @@ class Settings(BaseSettings):
     # Application
     app_env: Literal["development", "staging", "production", "test"] = "development"
     app_name: str = "DevOpsPilot"
-    app_host: str = "127.0.0.1"
+    app_host: str = "0.0.0.0"
     app_port: int = 8002
     log_level: str = "INFO"
 
     # MCP server transport
     mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
-    mcp_host: str = "127.0.0.1"
+    mcp_host: str = "0.0.0.0"
     mcp_port: int = 8003
     mcp_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     mcp_resource_url: str = "http://localhost:8003/mcp"
