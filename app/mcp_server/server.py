@@ -8,7 +8,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
-
+from mcp.server.transport_security import TransportSecuritySettings
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.mcp_server.prompts import register_developer_prompts
@@ -36,10 +36,11 @@ def create_mcp_server(
 
     allowed_hosts = ["127.0.0.1:*", "localhost:*", f"{cfg.mcp_host}:*"]
     transport_security = TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=allowed_hosts,
-        allowed_origins=cfg.allowed_origins_list,
-    )
+    allowed_hosts=[
+        "devops-pilot-mcp-server.onrender.com",
+        "devops-pilot-mcp-server.onrender.com:*",
+    ],
+)
 
     resource_url = cfg.mcp_resource_url
     issuer_url = cfg.oauth_issuer_url
