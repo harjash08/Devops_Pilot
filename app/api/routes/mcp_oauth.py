@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import secrets
+import uuid
 from collections.abc import Generator
 from html import escape
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import (
     APIRouter,
     Depends,
@@ -11,32 +14,18 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from sqlalchemy import select
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AuthenticationError
-from app.database.models import User
-from app.security.authentication import verify_bearer_token
-from app.services.mcp_oauth_service import MCPOAuthService, OAuthError
-import secrets
-import uuid
-from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
-
-import httpx
-
-from fastapi import Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-
 from app.database.models import (
-    User,
     GitHubAccount,
     OAuthCredential,
+    User,
 )
 from app.security.encryption import SecretEncryptor
-
+from app.services.mcp_oauth_service import MCPOAuthService, OAuthError
 
 router = APIRouter(tags=["MCP OAuth"])
 

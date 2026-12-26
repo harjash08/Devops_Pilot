@@ -3,24 +3,25 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-from app.api.routes.mcp_oauth import get_db, get_authenticated_user
+
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
-from app.core.config import get_settings
+
 from app.api.dependencies import get_container
+from app.api.routes.mcp_oauth import get_authenticated_user, get_db
+from app.core.config import get_settings
 from app.core.exceptions import AuthenticationError
 from app.database.models import GitHubAccount, OAuthCredential, User
 from app.security.authentication import AuthContext, verify_bearer_token
 from app.security.encryption import SecretEncryptor
 from app.services.container import ServiceContainer
-from fastapi import Depends
-from sqlalchemy import select
-from app.database.models import GitHubAccount, OAuthCredential
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
