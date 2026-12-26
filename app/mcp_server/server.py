@@ -6,7 +6,6 @@ import argparse
 
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
-from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from mcp.server.transport_security import TransportSecuritySettings
 from app.core.config import Settings, get_settings
@@ -33,8 +32,6 @@ def create_mcp_server(
     """Create and configure the DevOpsPilot FastMCP server with tools, resources, and prompts."""
     cfg = settings or get_settings()
     svc_container = container or build_container(cfg, init_db=init_db)
-
-    allowed_hosts = ["127.0.0.1:*", "localhost:*", f"{cfg.mcp_host}:*"]
     transport_security = TransportSecuritySettings(
     allowed_hosts=[
         "devops-pilot-mcp-server.onrender.com",
