@@ -477,7 +477,7 @@ async def github_login_callback(
             "https://github.com/login/oauth/access_token",
             data={
                 "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret.get_secret_value(),
+                "client_secret":settings.github_client_secret,
                 "code": code,
                 "redirect_uri": settings.github_mcp_redirect_uri,
             },
