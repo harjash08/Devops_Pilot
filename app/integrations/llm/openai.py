@@ -96,7 +96,8 @@ class OpenAIProvider(LLMProvider):
 
         if message.parsed is None:
             raise RuntimeError(
-                f"OpenAI could not generate structured output: {message.refusal or 'No parsed response'}"
+                f"OpenAI could not generate structured output: "
+                f"{message.refusal or 'No parsed response'}"
             )
 
         return message.parsed
@@ -117,7 +118,4 @@ class OpenAIProvider(LLMProvider):
             dimensions=dimension,
         )
 
-        return [
-            item.embedding
-            for item in sorted(response.data, key=lambda item: item.index)
-        ]
+        return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]

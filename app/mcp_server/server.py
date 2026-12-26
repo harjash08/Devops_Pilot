@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import sys
 
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import AnyHttpUrl
 
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
@@ -17,11 +18,8 @@ from app.mcp_server.tools.code_analysis_tools import register_code_analysis_tool
 from app.mcp_server.tools.code_search_tools import register_code_search_tools
 from app.mcp_server.tools.pull_request_tools import register_pull_request_tools
 from app.mcp_server.tools.repository_tools import register_repository_tools
-from app.services.container import ServiceContainer, build_container
-from pydantic import AnyHttpUrl
-from mcp.server.auth.settings import AuthSettings
-
 from app.security.mcp_token_verifier import DevOpsPilotTokenVerifier
+from app.services.container import ServiceContainer, build_container
 
 logger = get_logger(__name__)
 
@@ -59,7 +57,7 @@ def create_mcp_server(
             resource_server_url=AnyHttpUrl(resource_url),
             required_scopes=["repositories:read"],
             validate_token_resource=True,
-),
+        ),
         instructions=(
             "DevOpsPilot exposes authorized GitHub repo inspection, Tree-sitter indexing, "
             "hybrid RAG code search, context-aware code explanation, structured PR review, and "
@@ -102,8 +100,6 @@ def main(argv: list[str] | None = None) -> None:
     cfg = get_settings()
     configure_logging(cfg.log_level)
     transport = args.transport or cfg.mcp_transport
-
-    
 
     mcp = create_mcp_server(cfg)
     mcp.run(transport=transport)

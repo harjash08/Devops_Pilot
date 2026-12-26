@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Generator
-from urllib.parse import urlencode
+from collections.abc import Generator
 from html import escape
+from urllib.parse import urlencode
 
 from fastapi import (
     APIRouter,
@@ -20,7 +20,6 @@ from app.database.models import User
 from app.security.authentication import verify_bearer_token
 from app.services.mcp_oauth_service import MCPOAuthService, OAuthError
 
-
 router = APIRouter(tags=["MCP OAuth"])
 
 
@@ -28,12 +27,11 @@ router = APIRouter(tags=["MCP OAuth"])
 # Dependencies
 # --------------------------------------------------
 
+
 def get_oauth_service(request: Request) -> MCPOAuthService:
     container = request.app.state.container
 
-    return MCPOAuthService(
-        resource_url=container.settings.mcp_resource_url
-    )
+    return MCPOAuthService(resource_url=container.settings.mcp_resource_url)
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:
@@ -102,6 +100,7 @@ def get_authenticated_user(request: Request) -> str:
 # Request Schemas
 # --------------------------------------------------
 
+
 class ClientRegistrationRequest(BaseModel):
     client_name: str = Field(min_length=1, max_length=255)
     redirect_uris: list[str] = Field(min_length=1)
@@ -113,16 +112,15 @@ class ClientRegistrationRequest(BaseModel):
         ]
     )
 
-    response_types: list[str] = Field(
-        default_factory=lambda: ["code"]
-    )
+    response_types: list[str] = Field(default_factory=lambda: ["code"])
 
-    token_endpoint_auth_method: str = "none"
+    token_endpoint_auth_method: str = "none"  # noqa: S105
 
 
 # --------------------------------------------------
 # OAuth Metadata
 # --------------------------------------------------
+
 
 @router.get("/.well-known/oauth-authorization-server")
 def authorization_server_metadata(request: Request):
@@ -155,9 +153,7 @@ def protected_resource_metadata(request: Request):
 
     return {
         "resource": settings.mcp_resource_url,
-        "authorization_servers": [
-            settings.oauth_issuer_url
-        ],
+        "authorization_servers": [settings.oauth_issuer_url],
         "bearer_methods_supported": ["header"],
         "scopes_supported": [
             "repositories:read",
@@ -169,6 +165,7 @@ def protected_resource_metadata(request: Request):
 # --------------------------------------------------
 # Dynamic Client Registration
 # --------------------------------------------------
+
 
 @router.post("/oauth/register")
 def register_client(
@@ -185,7 +182,7 @@ def register_client(
     if payload.response_types != ["code"]:
         raise HTTPException(400, "Unsupported response types")
 
-    if payload.token_endpoint_auth_method != "none":
+    if payload.token_endpoint_auth_method != "none":  # noqa: S105
         raise HTTPException(
             400,
             "Only public clients are supported",
@@ -218,6 +215,7 @@ def register_client(
 # Authorization Endpoint
 # --------------------------------------------------
 
+
 @router.get("/oauth/authorize")
 def authorize(
     request: Request,
@@ -234,6 +232,7 @@ def authorize(
         raise HTTPException(400, "Unsupported response type")
 
     from sqlalchemy import select
+
     from app.database.models import MCPOAuthClient
 
     client = db.scalar(
@@ -338,6 +337,7 @@ def authorize(
 # Authorization Consent
 # --------------------------------------------------
 
+
 @router.post("/oauth/authorize/consent")
 def authorize_consent(
     request: Request,
@@ -398,6 +398,7 @@ def authorize_consent(
 # Token Endpoint
 # --------------------------------------------------
 
+
 @router.post("/oauth/token")
 def token(
     grant_type: str = Form(...),
@@ -410,15 +411,15 @@ def token(
     oauth_service: MCPOAuthService = Depends(get_oauth_service),
 ):
     try:
-
         # Authorization Code Grant
         if grant_type == "authorization_code":
-
-            if not all([
-                code,
-                redirect_uri,
-                code_verifier,
-            ]):
+            if not all(
+                [
+                    code,
+                    redirect_uri,
+                    code_verifier,
+                ]
+            ):
                 raise HTTPException(
                     400,
                     "Missing authorization parameters",
@@ -434,7 +435,6 @@ def token(
 
         # Refresh Token Grant
         if grant_type == "refresh_token":
-
             if not refresh_token:
                 raise HTTPException(
                     400,

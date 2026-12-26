@@ -29,6 +29,7 @@ class RepositoryStore:
         self.session = session
 
         # ============================================================
+
     # GITHUB ACCOUNT MANAGEMENT
     # ============================================================
 
@@ -38,9 +39,7 @@ class RepositoryStore:
     ) -> GitHubAccount | None:
         """Retrieve a GitHub account using its GitHub user ID."""
 
-        stmt = select(GitHubAccount).where(
-            GitHubAccount.github_user_id == str(github_user_id)
-        )
+        stmt = select(GitHubAccount).where(GitHubAccount.github_user_id == str(github_user_id))
 
         return self.session.execute(stmt).scalar_one_or_none()
 
@@ -50,9 +49,7 @@ class RepositoryStore:
     ) -> GitHubAccount | None:
         """Retrieve a GitHub account using its internal ID."""
 
-        stmt = select(GitHubAccount).where(
-            GitHubAccount.id == account_id
-        )
+        stmt = select(GitHubAccount).where(GitHubAccount.id == account_id)
 
         return self.session.execute(stmt).scalar_one_or_none()
 
@@ -62,9 +59,7 @@ class RepositoryStore:
     ) -> list[GitHubAccount]:
         """Retrieve all GitHub accounts connected to a local user."""
 
-        stmt = select(GitHubAccount).where(
-            GitHubAccount.user_id == user_id
-        )
+        stmt = select(GitHubAccount).where(GitHubAccount.user_id == user_id)
 
         return list(self.session.execute(stmt).scalars().all())
 
@@ -92,8 +87,7 @@ class RepositoryStore:
             # to another local user.
             if account.user_id != user_id:
                 raise ValueError(
-                    "This GitHub account is already connected "
-                    "to another DevOpsPilot user."
+                    "This GitHub account is already connected to another DevOpsPilot user."
                 )
 
             account.login = login

@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import math
 from typing import Any, TypeVar
-from app.integrations.llm.openai import OpenAIProvider
+
 from pydantic import BaseModel
 
 from app.core.config import Settings
 from app.core.exceptions import ConfigurationError
 from app.integrations.llm.base import LLMProvider
 from app.integrations.llm.gemini import GeminiProvider
+from app.integrations.llm.openai import OpenAIProvider
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -86,9 +87,7 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
 
     if provider == "openai":
         if not settings.openai_api_key:
-            raise ConfigurationError(
-                "OPENAI_API_KEY is not configured."
-            )
+            raise ConfigurationError("OPENAI_API_KEY is not configured.")
 
         return OpenAIProvider(
             api_key=settings.openai_api_key,
@@ -108,7 +107,6 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
             "GEMINI_API_KEY is not set. Set GEMINI_API_KEY or enable ALLOW_MOCK_LLM=true."
         )
 
-    
     if provider == "mock":
         return DeterministicMockProvider()
     raise ConfigurationError(

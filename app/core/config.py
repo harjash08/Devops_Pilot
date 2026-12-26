@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Literal
 
+from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from dotenv import load_dotenv
+
 load_dotenv()
-import os
+
 
 class Settings(BaseSettings):
     """Typed configuration for DevOpsPilot."""
@@ -35,10 +37,10 @@ class Settings(BaseSettings):
     mcp_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     mcp_resource_url: str = "http://localhost:8003/mcp"
     oauth_issuer_url: str = "http://localhost:8002"
-    
+
     # Database (PostgreSQL + pgvector recommended; SQLite supported for local tests)
     database_url: str = "postgresql+psycopg://devopspilot:devopspilot@localhost:5433/devopspilot"
-    
+
     # GitHub integration
     github_token: str = ""
     github_client_id: str = ""
@@ -59,7 +61,6 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     anthropic_api_key: str = ""
     allow_mock_llm: bool = False
-
 
     encryption_key: str = os.getenv("ENCRYPTION_KEY", "")
     jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "")

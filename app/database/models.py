@@ -6,12 +6,13 @@ import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
-    BigInteger,
     Float,
     ForeignKey,
     Index,
@@ -39,7 +40,7 @@ class EmbeddingVector(TypeDecorator[list[float]]):
     impl = Text
     cache_ok = True
 
-    class comparator_factory(TypeDecorator.Comparator):
+    class ComparatorFactory(TypeDecorator.Comparator):
         def cosine_distance(self, other: list[float]):
             return self.expr.op("<=>", return_type=Float)(other)
 
@@ -65,6 +66,7 @@ class EmbeddingVector(TypeDecorator[list[float]]):
         if isinstance(value, str):
             return [float(v) for v in json.loads(value)]
         return [float(v) for v in value]
+
 
 class Base(DeclarativeBase):
     """Declarative base for all ORM models."""
@@ -314,9 +316,6 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
-
-
-
 class MCPOAuthClient(Base):
     """Registered OAuth clients such as Claude."""
 
@@ -393,12 +392,12 @@ class MCPOAuthClient(Base):
         nullable=False,
     )
 
-    authorization_codes: Mapped[list["MCPAuthorizationCode"]] = relationship(
+    authorization_codes: Mapped[list[MCPAuthorizationCode]] = relationship(
         back_populates="client",
         cascade="all, delete-orphan",
     )
 
-    consents: Mapped[list["MCPUserConsent"]] = relationship(
+    consents: Mapped[list[MCPUserConsent]] = relationship(
         back_populates="client",
         cascade="all, delete-orphan",
     )
@@ -470,11 +469,11 @@ class MCPAuthorizationCode(Base):
         nullable=False,
     )
 
-    client: Mapped["MCPOAuthClient"] = relationship(
+    client: Mapped[MCPOAuthClient] = relationship(
         back_populates="authorization_codes",
     )
 
-    user: Mapped["User"] = relationship()
+    user: Mapped[User] = relationship()
 
 
 class MCPAccessToken(Base):
@@ -532,7 +531,7 @@ class MCPAccessToken(Base):
         nullable=False,
     )
 
-    user: Mapped["User"] = relationship()
+    user: Mapped[User] = relationship()
 
 
 class MCPRefreshToken(Base):
@@ -601,7 +600,7 @@ class MCPRefreshToken(Base):
         nullable=False,
     )
 
-    user: Mapped["User"] = relationship()
+    user: Mapped[User] = relationship()
 
 
 class MCPUserConsent(Base):
@@ -651,8 +650,8 @@ class MCPUserConsent(Base):
         nullable=True,
     )
 
-    user: Mapped["User"] = relationship()
+    user: Mapped[User] = relationship()
 
-    client: Mapped["MCPOAuthClient"] = relationship(
+    client: Mapped[MCPOAuthClient] = relationship(
         back_populates="consents",
     )

@@ -1,185 +1,3 @@
-# """Supplementary GitHub OAuth start endpoint with CSRF state generation."""
-
-# from __future__ import annotations
-
-# import secrets
-# from urllib.parse import urlencode
-
-# from fastapi import APIRouter, Depends, HTTPException
-
-# from app.api.dependencies import get_container
-# from app.services.container import ServiceContainer
-
-# router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-# @router.get("/github/start")
-# async def github_oauth_start(
-#     container: ServiceContainer = Depends(get_container),  # noqa: B008
-# ) -> dict[str, str]:
-#     """Generate a GitHub OAuth authorization URL with a random CSRF state parameter."""
-#     cfg = container.settings
-#     if not cfg.github_client_id or not cfg.github_redirect_uri:
-#         raise HTTPException(
-#             status_code=501,
-#             detail="GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_REDIRECT_URI.",
-#         )
-#     state = secrets.token_urlsafe(32)
-#     params = urlencode(
-#         {
-#             "client_id": cfg.github_client_id,
-#             "redirect_uri": cfg.github_redirect_uri,
-#             "scope": "repo read:org",
-#             "state": state,
-#         }
-#     )
-#     return {
-#         "authorization_url": f"https://github.com/login/oauth/authorize?{params}",
-#         "state": state,
-#     }
-
-
-# from __future__ import annotations
-
-# import secrets
-# from urllib.parse import urlencode
-
-# import httpx
-# from fastapi import APIRouter, Depends, HTTPException, Request
-# from fastapi.responses import RedirectResponse
-
-# from app.api.dependencies import get_container
-# from app.services.container import ServiceContainer
-
-# router = APIRouter(prefix="/auth", tags=["auth"])
-
-# GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
-# GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
-# GITHUB_USER_URL = "https://api.github.com/user"
-
-
-# @router.get("/github/start")
-# async def github_oauth_start(
-#     request: Request,
-#     container: ServiceContainer = Depends(get_container),
-# ):
-#     settings = container.settings
-
-#     if not settings.github_client_id:
-#         raise HTTPException(500, "GitHub OAuth is not configured")
-
-#     state = secrets.token_urlsafe(32)
-
-#     params = {
-#         "client_id": settings.github_client_id,
-#         "redirect_uri": settings.github_redirect_uri,
-#         "state": state,
-#     }
-
-#     response = RedirectResponse(
-#         f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}"
-#     )
-
-#     response.set_cookie(
-#         key="github_oauth_state",
-#         value=state,
-#         httponly=True,
-#         secure=False,  # Set True in production with HTTPS
-#         samesite="lax",
-#         max_age=600,
-#     )
-
-#     return response
-
-
-# @router.get("/github/callback")
-# async def github_oauth_callback(
-#     request: Request,
-#     code: str | None = None,
-#     state: str | None = None,
-#     container: ServiceContainer = Depends(get_container),
-# ):
-#     settings = container.settings
-
-#     saved_state = request.cookies.get("github_oauth_state")
-
-#     if not state or not saved_state or not secrets.compare_digest(
-#         state, saved_state
-#     ):
-#         raise HTTPException(400, "Invalid OAuth state")
-
-#     if not code:
-#         raise HTTPException(400, "Missing authorization code")
-
-#     async with httpx.AsyncClient(timeout=30.0) as client:
-#         token_response = await client.post(
-#             GITHUB_TOKEN_URL,
-#             headers={"Accept": "application/json"},
-#             data={
-#                 "client_id": settings.github_client_id,
-#                 "client_secret": settings.github_client_secret,
-#                 "code": code,
-#                 "redirect_uri": settings.github_redirect_uri,
-#             },
-#         )
-
-#         if token_response.status_code != 200:
-#             raise HTTPException(502, "GitHub token exchange failed")
-
-#         token_data = token_response.json()
-
-#         access_token = token_data.get("access_token")
-
-#         if not access_token:
-#             raise HTTPException(400, "GitHub authorization failed")
-
-#         profile_response = await client.get(
-#             GITHUB_USER_URL,
-#             headers={
-#                 "Authorization": f"Bearer {access_token}",
-#                 "Accept": "application/vnd.github+json",
-#             },
-#         )
-
-#         if profile_response.status_code != 200:
-#             raise HTTPException(502, "Unable to fetch GitHub profile")
-
-#         profile = profile_response.json()
-
-#     response = {
-#         "message": "GitHub authentication successful",
-#         "github_user_id": profile["id"],
-#         "github_username": profile["login"],
-#     }
-
-#     redirect = RedirectResponse(
-#         url="/",
-#         status_code=303,
-#     )
-#     redirect.delete_cookie("github_oauth_state")
-
-#     # Do not expose access_token in the response.
-#     # Database persistence will be added in the next implementation step.
-
-#     return {
-#         **response,
-#         "authentication": "successful",
-#     }
-
-
-# @router.get("/github/setup")
-# async def github_app_setup(
-#     installation_id: int,
-#     setup_action: str | None = None,
-# ):
-#     return {
-#         "message": "GitHub App installation callback received",
-#         "installation_id": installation_id,
-#         "setup_action": setup_action,
-#     }
-
-
-
 """GitHub OAuth authentication and GitHub App setup routes."""
 
 from __future__ import annotations
@@ -187,25 +5,24 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-from fastapi import Header
-from app.security.authentication import AuthContext, verify_bearer_token
-from app.core.exceptions import AuthenticationError
+
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 
-from app.api.dependencies import get_auth_context, get_container
+from app.api.dependencies import get_container
+from app.core.exceptions import AuthenticationError
 from app.database.models import GitHubAccount, OAuthCredential, User
-from app.security.authentication import AuthContext
+from app.security.authentication import AuthContext, verify_bearer_token
 from app.security.encryption import SecretEncryptor
 from app.services.container import ServiceContainer
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
-GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"  # noqa: S105
 GITHUB_USER_URL = "https://api.github.com/user"
 
 OAUTH_STATE_COOKIE = "github_oauth_state"
@@ -260,6 +77,7 @@ def verify_oauth_state(state: str, secret_key: str) -> str:
 
     return user_id
 
+
 @router.get("/github/start")
 async def github_oauth_start(
     request: Request,
@@ -267,7 +85,7 @@ async def github_oauth_start(
     container: ServiceContainer = Depends(get_container),
 ):
     """Start GitHub OAuth for an authenticated DevOpsPilot user."""
-    
+
     settings = container.settings
 
     if not authorization and settings.app_env == "development":
@@ -482,9 +300,7 @@ async def github_oauth_callback(
     encrypted_access_token = encryptor.encrypt(access_token)
 
     refresh_token = token_data.get("refresh_token")
-    encrypted_refresh_token = (
-        encryptor.encrypt(refresh_token) if refresh_token else None
-    )
+    encrypted_refresh_token = encryptor.encrypt(refresh_token) if refresh_token else None
 
     scopes = token_data.get("scope")
 
@@ -496,7 +312,6 @@ async def github_oauth_callback(
 
     # Persist GitHub account and credentials transactionally.
     with container.db.session() as session:
-
         local_user = session.get(User, local_user_id)
 
         if local_user is None or not local_user.is_active:
@@ -506,9 +321,7 @@ async def github_oauth_callback(
             )
 
         github_account = session.execute(
-            select(GitHubAccount).where(
-                GitHubAccount.github_user_id == github_user_id
-            )
+            select(GitHubAccount).where(GitHubAccount.github_user_id == github_user_id)
         ).scalar_one_or_none()
 
         if github_account is None:

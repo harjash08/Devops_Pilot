@@ -3,19 +3,17 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
-
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.models import (
-    MCPOAuthClient,
-    MCPAuthorizationCode,
     MCPAccessToken,
+    MCPAuthorizationCode,
+    MCPOAuthClient,
     MCPRefreshToken,
-    MCPUserConsent,
 )
 
 
@@ -25,7 +23,7 @@ class OAuthError(Exception):
 
 class MCPOAuthService:
     def __init__(self, resource_url: str = "http://localhost:8001/mcp"):
-            self.resource_url = resource_url
+        self.resource_url = resource_url
 
     ACCESS_TOKEN_MINUTES = 60
     REFRESH_TOKEN_DAYS = 30
@@ -33,7 +31,7 @@ class MCPOAuthService:
 
     @staticmethod
     def _now() -> datetime:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
     @staticmethod
     def _hash(value: str) -> str:
@@ -45,11 +43,7 @@ class MCPOAuthService:
 
         digest = hashlib.sha256(verifier.encode()).digest()
 
-        calculated = (
-            base64.urlsafe_b64encode(digest)
-            .decode()
-            .rstrip("=")
-        )
+        calculated = base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
         return secrets.compare_digest(calculated, challenge)
 
@@ -70,7 +64,7 @@ class MCPOAuthService:
             redirect_uris=redirect_uris,
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
-            token_endpoint_auth_method="none",
+            token_endpoint_auth_method="none",  # noqa: S106
             application_type="web",
             is_active=True,
         )
@@ -121,9 +115,7 @@ class MCPOAuthService:
             scope=scopes or [],
             code_challenge=code_challenge,
             code_challenge_method="S256",
-            expires_at=self._now() + timedelta(
-                minutes=self.AUTHORIZATION_CODE_MINUTES
-            ),
+            expires_at=self._now() + timedelta(minutes=self.AUTHORIZATION_CODE_MINUTES),
         )
 
         db.add(authorization_code)
@@ -141,9 +133,9 @@ class MCPOAuthService:
     ) -> dict[str, Any]:
 
         authorization_code = db.scalar(
-            select(MCPAuthorizationCode).where(
-                MCPAuthorizationCode.code_hash == self._hash(code)
-            ).with_for_update()
+            select(MCPAuthorizationCode)
+            .where(MCPAuthorizationCode.code_hash == self._hash(code))
+            .with_for_update()
         )
 
         if not authorization_code:
@@ -184,9 +176,7 @@ class MCPOAuthService:
             user_id=authorization_code.user_id,
             scopes=authorization_code.scope,
             audience=self.resource_url,
-            expires_at=self._now() + timedelta(
-                minutes=self.ACCESS_TOKEN_MINUTES
-            ),
+            expires_at=self._now() + timedelta(minutes=self.ACCESS_TOKEN_MINUTES),
         )
 
         family_id = str(uuid.uuid4())
@@ -199,9 +189,7 @@ class MCPOAuthService:
             user_id=authorization_code.user_id,
             scopes=authorization_code.scope,
             audience=self.resource_url,
-            expires_at=self._now() + timedelta(
-                days=self.REFRESH_TOKEN_DAYS
-            ),
+            expires_at=self._now() + timedelta(days=self.REFRESH_TOKEN_DAYS),
         )
 
         db.add_all([access_record, refresh_record])
@@ -223,9 +211,9 @@ class MCPOAuthService:
     ) -> dict[str, Any]:
 
         record = db.scalar(
-            select(MCPRefreshToken).where(
-                MCPRefreshToken.token_hash == self._hash(refresh_token)
-            ).with_for_update()
+            select(MCPRefreshToken)
+            .where(MCPRefreshToken.token_hash == self._hash(refresh_token))
+            .with_for_update()
         )
 
         if not record:
@@ -234,9 +222,9 @@ class MCPOAuthService:
         if record.revoked_at:
             # Refresh-token reuse: revoke the entire token family.
             family = db.scalars(
-                select(MCPRefreshToken).where(
-                    MCPRefreshToken.family_id == record.family_id
-                ).with_for_update()
+                select(MCPRefreshToken)
+                .where(MCPRefreshToken.family_id == record.family_id)
+                .with_for_update()
             ).all()
 
             now = self._now()
@@ -252,11 +240,7 @@ class MCPOAuthService:
 
         client = db.get(MCPOAuthClient, record.client_id)
 
-        if (
-            not client
-            or not client.is_active
-            or client.client_id != client_id
-        ):
+        if not client or not client.is_active or client.client_id != client_id:
             raise OAuthError("Invalid OAuth client")
 
         new_access = secrets.token_urlsafe(48)
@@ -269,9 +253,7 @@ class MCPOAuthService:
             user_id=record.user_id,
             scopes=record.scopes,
             audience=record.audience,
-            expires_at=self._now() + timedelta(
-                minutes=self.ACCESS_TOKEN_MINUTES
-            ),
+            expires_at=self._now() + timedelta(minutes=self.ACCESS_TOKEN_MINUTES),
         )
 
         new_refresh_record = MCPRefreshToken(
@@ -282,9 +264,7 @@ class MCPOAuthService:
             user_id=record.user_id,
             scopes=record.scopes,
             audience=record.audience,
-            expires_at=self._now() + timedelta(
-                days=self.REFRESH_TOKEN_DAYS
-            ),
+            expires_at=self._now() + timedelta(days=self.REFRESH_TOKEN_DAYS),
         )
 
         record.revoked_at = self._now()
@@ -308,9 +288,7 @@ class MCPOAuthService:
     ) -> MCPAccessToken:
 
         record = db.scalar(
-            select(MCPAccessToken).where(
-                MCPAccessToken.token_hash == self._hash(token)
-            )
+            select(MCPAccessToken).where(MCPAccessToken.token_hash == self._hash(token))
         )
 
         if not record:

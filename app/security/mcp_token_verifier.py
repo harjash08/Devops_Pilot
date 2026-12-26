@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from mcp.server.auth.provider import AccessToken, TokenVerifier
-from sqlalchemy import select
 
-from app.database.models import User, MCPOAuthClient
-from app.services.mcp_oauth_service import MCPOAuthService
+from app.database.models import MCPOAuthClient, User
 from app.services.container import ServiceContainer
+from app.services.mcp_oauth_service import MCPOAuthService
 
 
 class DevOpsPilotTokenVerifier(TokenVerifier):
@@ -16,9 +15,7 @@ class DevOpsPilotTokenVerifier(TokenVerifier):
     ) -> None:
         self.container = container
         self.resource_url = resource_url
-        self.oauth_service = MCPOAuthService(
-            resource_url=resource_url
-        )
+        self.oauth_service = MCPOAuthService(resource_url=resource_url)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         try:

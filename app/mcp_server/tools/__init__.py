@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -58,18 +58,16 @@ def _build_user_container(
         )
 
         if credential is None:
-            raise AuthenticationError(
-                "No GitHub account is connected to your DevOpsPilot account."
-            )
+            raise AuthenticationError("No GitHub account is connected to your DevOpsPilot account.")
 
         encrypted_token = credential.encrypted_access_token
         expires_at = credential.expires_at
 
         if expires_at is not None:
             if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
+                expires_at = expires_at.replace(tzinfo=UTC)
 
-            if expires_at <= datetime.now(timezone.utc):
+            if expires_at <= datetime.now(UTC):
                 raise AuthenticationError(
                     "Your GitHub access token has expired. Reconnect your GitHub account."
                 )

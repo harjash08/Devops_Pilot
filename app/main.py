@@ -1,15 +1,16 @@
 """FastAPI application entrypoint hosting supplementary management and health routes."""
 
 from __future__ import annotations
-from starlette.middleware.sessions import SessionMiddleware
+
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
-from app.api.routes import mcp_oauth
+from starlette.middleware.sessions import SessionMiddleware
+
 from app import __version__
-from app.api.routes import auth, health, repositories
+from app.api.routes import auth, health, mcp_oauth, repositories
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.services.container import ServiceContainer, build_container
@@ -45,11 +46,11 @@ def create_app(
     app.include_router(repositories.router)
     app.include_router(mcp_oauth.router)
     app.add_middleware(
-    SessionMiddleware,
-    secret_key=cfg.jwt_secret_key,
-    same_site="lax",
-    https_only=cfg.app_env == "production",
-)
+        SessionMiddleware,
+        secret_key=cfg.jwt_secret_key,
+        same_site="lax",
+        https_only=cfg.app_env == "production",
+    )
     return app
 
 
