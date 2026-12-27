@@ -60,6 +60,7 @@ def get_authenticated_user(request: Request) -> str:
 
     return user_id
 
+
 @router.get("/oauth/authorize/continue")
 def continue_authorization(
     request: Request,
