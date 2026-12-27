@@ -563,10 +563,9 @@ async def github_login_callback(
 
         authenticated_user_id = user.id
 
-    request.session.clear()
-    request.session["devopspilot_user_id"] = authenticated_user_id
-
+    request.session["devopspilot_user_id"] = str(authenticated_user_id)
     return RedirectResponse(
-        settings.mcp_authorization_success_url,
-        status_code=303,
-    )
+    url="/oauth/authorize/continue",
+    status_code=303,
+)
+    

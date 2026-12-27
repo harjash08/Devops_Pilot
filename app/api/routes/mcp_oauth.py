@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import secrets
-import uuid
 from collections.abc import Generator
 from html import escape
 from urllib.parse import urlencode
 
-import httpx
 from fastapi import (
     APIRouter,
     Depends,
@@ -19,12 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database.models import (
-    GitHubAccount,
-    OAuthCredential,
-    User,
-)
-from app.security.encryption import SecretEncryptor
+from app.database.models import MCPOAuthClient, User
 from app.services.mcp_oauth_service import MCPOAuthService, OAuthError
 
 router = APIRouter(tags=["MCP OAuth"])
@@ -68,180 +60,23 @@ def get_authenticated_user(request: Request) -> str:
 
     return user_id
 
-@router.get("/oauth/github/start")
-def github_login_start(request: Request):
-    container = request.app.state.container
-    settings = container.settings
-
-    state = secrets.token_urlsafe(32)
-
-    # Preserve the original MCP authorization request.
-    pending = request.session.get("pending_oauth")
-
-    if not pending:
-        raise HTTPException(400, "MCP authorization request is missing")
-
-    request.session["github_login_state"] = state
-
-    params = {
-        "client_id": settings.github_client_id,
-        "redirect_uri": settings.github_mcp_redirect_uri,
-        "scope": "repo read:org",
-        "state": state,
-    }
-
-    return RedirectResponse(
-        "https://github.com/login/oauth/authorize?"
-        + urlencode(params),
-        status_code=302,
-    )
-
-
-@router.get("/oauth/github/callback")
-async def github_login_callback(
-    request: Request,
-    code: str,
-    state: str,
-):
-    container = request.app.state.container
-    settings = container.settings
-
-    expected_state = request.session.pop("github_login_state", None)
-
-    if not expected_state or not secrets.compare_digest(
-        expected_state, state
-    ):
-        raise HTTPException(400, "Invalid or expired OAuth state")
-
-    # Exchange GitHub authorization code.
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        token_response = await client.post(
-            "https://github.com/login/oauth/access_token",
-            data={
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": code,
-                "redirect_uri": settings.github_mcp_redirect_uri,
-            },
-            headers={"Accept": "application/json"},
-        )
-
-        token_response.raise_for_status()
-        token_data = token_response.json()
-
-        access_token = token_data.get("access_token")
-
-        if not access_token:
-            raise HTTPException(400, "GitHub authentication failed")
-
-        # Retrieve GitHub identity.
-        profile_response = await client.get(
-            "https://api.github.com/user",
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "Accept": "application/vnd.github+json",
-            },
-        )
-
-        profile_response.raise_for_status()
-        profile = profile_response.json()
-
-    github_user_id = str(profile["id"])
-    github_login = profile["login"]
-
-    encryptor = SecretEncryptor(settings.encryption_key)
-
-    # Find or create the DevOpsPilot user.
-    with container.db.session() as db:
-        account = db.scalar(
-            select(GitHubAccount).where(
-                GitHubAccount.github_user_id == github_user_id
-            )
-        )
-
-        if account:
-            user = db.get(User, account.user_id)
-
-            if user is None or not user.is_active:
-                raise HTTPException(403, "Account is inactive")
-
-        else:
-            user = User(
-                id=str(uuid.uuid4()),
-                display_name=github_login,
-                is_active=True,
-            )
-            db.add(user)
-            db.flush()
-
-            account = GitHubAccount(
-                user_id=user.id,
-                github_user_id=github_user_id,
-                login=github_login,
-            )
-            db.add(account)
-            db.flush()
-
-        # Save or update GitHub credentials.
-        credential = db.scalar(
-            select(OAuthCredential).where(
-                OAuthCredential.github_account_id == account.id,
-                OAuthCredential.provider == "github",
-            )
-        )
-
-        encrypted_token = encryptor.encrypt(access_token)
-
-        if credential:
-            credential.encrypted_access_token = encrypted_token
-            credential.scopes = token_data.get("scope", "").split(",")
-        else:
-            credential = OAuthCredential(
-                github_account_id=account.id,
-                provider="github",
-                encrypted_access_token=encrypted_token,
-                encrypted_refresh_token=None,
-                scopes=token_data.get("scope", "").split(","),
-                expires_at=None,
-            )
-            db.add(credential)
-
-        db.flush()
-
-        authenticated_user_id = user.id
-
-    # Establish the authenticated DevOpsPilot session.
-    request.session.clear()
-    request.session["devopspilot_user_id"] = authenticated_user_id
-
-    # Return to the MCP authorization request.
-    return RedirectResponse(
-        "/oauth/authorize/continue",
-        status_code=303,
-    )
-
-
 @router.get("/oauth/authorize/continue")
 def continue_authorization(
     request: Request,
     db: Session = Depends(get_db),
 ):
     user_id = request.session.get("devopspilot_user_id")
+    pending = request.session.get("pending_oauth")
 
     if not user_id:
         raise HTTPException(401, "GitHub authentication required")
-
-    pending = request.session.get("pending_oauth")
-
     if not pending:
         raise HTTPException(400, "Authorization request expired")
 
     user = db.get(User, user_id)
-
     if user is None or not user.is_active:
-        raise HTTPException(401, "Invalid user")
-
-    from app.database.models import MCPOAuthClient
+        request.session.pop("devopspilot_user_id", None)
+        raise HTTPException(401, "Invalid or inactive user")
 
     client = db.scalar(
         select(MCPOAuthClient).where(
@@ -249,28 +84,28 @@ def continue_authorization(
             MCPOAuthClient.is_active.is_(True),
         )
     )
-
-    if not client:
+    if client is None:
         raise HTTPException(400, "Invalid OAuth client")
+    if pending["redirect_uri"] not in (client.redirect_uris or []):
+        raise HTTPException(400, "Invalid redirect URI")
+
+    safe_client_name = escape(client.client_name)
+    safe_display_name = escape(user.display_name or "GitHub user")
 
     return HTMLResponse(
-        f"""
-        <html>
-        <body>
-            <h2>Authorize {client.client_name}</h2>
-            <p>Signed in as {user.display_name}</p>
-            <form method="post" action="/oauth/authorize/consent">
-                <button type="submit" name="decision" value="approve">
-                    Authorize
-                </button>
-                <button type="submit" name="decision" value="deny">
-                    Deny
-                </button>
-            </form>
-        </body>
-        </html>
-        """
+        f"""<!DOCTYPE html>
+<html><head><title>DevOpsPilot authorization</title></head>
+<body>
+    <h2>Authorize {safe_client_name}</h2>
+    <p>Signed in as {safe_display_name}</p>
+    <p>This application wants permission to access your DevOpsPilot account.</p>
+    <form method="post" action="/oauth/authorize/consent">
+        <button type="submit" name="decision" value="approve">Authorize</button>
+        <button type="submit" name="decision" value="deny">Deny</button>
+    </form>
+</body></html>"""
     )
+
 
 # --------------------------------------------------
 # Request Schemas
@@ -402,13 +237,16 @@ def authorize(
     code_challenge_method: str = "S256",
     state: str | None = None,
     db: Session = Depends(get_db),
+    resource: str | None = None,
+    scope: str | None = None,
 ):
+    # Validate the OAuth request BEFORE redirecting the user to GitHub.
     if response_type != "code":
         raise HTTPException(400, "Unsupported response type")
-
-    from sqlalchemy import select
-
-    from app.database.models import MCPOAuthClient
+    if code_challenge_method != "S256":
+        raise HTTPException(400, "S256 PKCE required")
+    if not code_challenge:
+        raise HTTPException(400, "PKCE challenge required")
 
     client = db.scalar(
         select(MCPOAuthClient).where(
@@ -416,110 +254,27 @@ def authorize(
             MCPOAuthClient.is_active.is_(True),
         )
     )
-
-    if not client:
-        raise HTTPException(400, "Invalid client")
-
-    if not request.session.get("devopspilot_user_id"):
-        request.session["pending_oauth"] = {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "code_challenge": code_challenge,
-            "code_challenge_method": code_challenge_method,
-            "state": state,
-        }
-
-        return RedirectResponse(
-            "/oauth/github/start",
-            status_code=303,
-        )
-
-    if redirect_uri not in client.redirect_uris:
+    if client is None:
+        raise HTTPException(400, "Invalid OAuth client")
+    if redirect_uri not in (client.redirect_uris or []):
         raise HTTPException(400, "Invalid redirect URI")
 
-    if code_challenge_method != "S256":
-        raise HTTPException(400, "S256 PKCE required")
-
-    if not code_challenge:
-        raise HTTPException(400, "PKCE challenge required")
-
-    # Escape values before inserting them into HTML.
-    safe_client_name = escape(client.client_name)
-    safe_client_id = escape(client_id, quote=True)
-    safe_redirect_uri = escape(redirect_uri, quote=True)
-    safe_code_challenge = escape(code_challenge, quote=True)
-    safe_state = escape(state or "", quote=True)
-
-    html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>DevOpsPilot Authorization</title>
-    </head>
-    <body>
-        <h2>Authorize {safe_client_name}</h2>
-
-        <p>
-            This application wants permission to access
-            your DevOpsPilot account.
-        </p>
-
-        <form method="post" action="/oauth/authorize/consent">
-
-            <input
-                type="hidden"
-                name="client_id"
-                value="{safe_client_id}"
-            >
-
-            <input
-                type="hidden"
-                name="redirect_uri"
-                value="{safe_redirect_uri}"
-            >
-
-            <input
-                type="hidden"
-                name="code_challenge"
-                value="{safe_code_challenge}"
-            >
-
-            <input
-                type="hidden"
-                name="state"
-                value="{safe_state}"
-            >
-
-            <button
-                type="submit"
-                name="decision"
-                value="approve"
-            >
-                Authorize
-            </button>
-
-            <button
-                type="submit"
-                name="decision"
-                value="deny"
-            >
-                Deny
-            </button>
-
-        </form>
-    </body>
-    </html>
-    """
-
-    # Persist pending authorization request.
+    # Keep the complete authorization request while GitHub OAuth runs.
     request.session["pending_oauth"] = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
-        "code_challenge": code_challenge,
         "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": code_challenge_method,
+        "resource": resource,
+        "scope": scope,
     }
 
-    return HTMLResponse(html)
+    user_id = request.session.get("devopspilot_user_id")
+    if not user_id:
+        return RedirectResponse("/auth/github/login", status_code=303)
+
+    return RedirectResponse("/oauth/authorize/continue", status_code=303)
 
 
 # --------------------------------------------------
@@ -535,17 +290,24 @@ def authorize_consent(
     db: Session = Depends(get_db),
     oauth_service: MCPOAuthService = Depends(get_oauth_service),
 ):
-    pending = request.session.pop("pending_oauth", None)
-
+    pending = request.session.get("pending_oauth")
     if not pending:
-        raise HTTPException(
-            400,
-            "Authorization request expired",
-        )
+        raise HTTPException(400, "Authorization request expired")
 
     client_id = pending["client_id"]
     redirect_uri = pending["redirect_uri"]
     state = pending.get("state")
+
+    client = db.scalar(
+        select(MCPOAuthClient).where(
+            MCPOAuthClient.client_id == client_id,
+            MCPOAuthClient.is_active.is_(True),
+        )
+    )
+    if client is None or redirect_uri not in (client.redirect_uris or []):
+        raise HTTPException(400, "Invalid OAuth client or redirect URI")
+
+    request.session.pop("pending_oauth", None)
 
     if decision != "approve":
         params = {"error": "access_denied"}
@@ -566,7 +328,7 @@ def authorize_consent(
             redirect_uri=redirect_uri,
             code_challenge=pending["code_challenge"],
             code_challenge_method="S256",
-            scopes=["repositories:read"],
+            scopes=(pending.get("scope") or "repositories:read").split(),
         )
 
         params = {"code": code}
