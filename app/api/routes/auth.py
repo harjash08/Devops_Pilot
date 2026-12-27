@@ -6,7 +6,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-
+import hashlib
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -21,6 +21,9 @@ from app.database.models import GitHubAccount, OAuthCredential, User
 from app.security.authentication import AuthContext, verify_bearer_token
 from app.security.encryption import SecretEncryptor
 from app.services.container import ServiceContainer
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -488,6 +491,14 @@ async def github_login_callback(
         token_data = token_response.json()
 
         github_token = token_data.get("access_token")
+        token_fingerprint = hashlib.sha256(
+        github_token.encode()
+    ).hexdigest()[:12]
+
+        logger.info(
+            "GitHub OAuth token received: fingerprint=%s",
+            token_fingerprint,
+    )
 
         if not github_token:
             raise HTTPException(400, "GitHub token exchange failed")

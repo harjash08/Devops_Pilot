@@ -5,7 +5,11 @@ from sqlalchemy import select
 from app.database.models import GitHubAccount, OAuthCredential
 from app.integrations.github.client import GitHubClient
 from app.security.encryption import SecretEncryptor
+import hashlib
 
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 class GitHubCredentialService:
     def __init__(self, db, settings):
@@ -47,6 +51,16 @@ class GitHubCredentialService:
 
             token = self.encryptor.decrypt(
                 credential.encrypted_access_token
+            )
+
+            token_fingerprint = hashlib.sha256(
+                token.encode()
+            ).hexdigest()[:12]
+
+            logger.info(
+                "GitHub credential retrieved: user_id=%s fingerprint=%s",
+                user_id,
+                token_fingerprint,
             )
 
         return GitHubClient(
