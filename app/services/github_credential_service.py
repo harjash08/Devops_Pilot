@@ -1,13 +1,13 @@
 """Resolve GitHub credentials for authenticated DevOpsPilot users."""
 
+import hashlib
+
 from sqlalchemy import select
 
+from app.core.logging import get_logger
 from app.database.models import GitHubAccount, OAuthCredential
 from app.integrations.github.client import GitHubClient
 from app.security.encryption import SecretEncryptor
-import hashlib
-
-from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 

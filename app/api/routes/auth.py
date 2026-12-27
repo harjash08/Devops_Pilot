@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-import hashlib
+
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -17,11 +18,11 @@ from app.api.dependencies import get_container
 from app.api.routes.mcp_oauth import get_authenticated_user, get_db
 from app.core.config import get_settings
 from app.core.exceptions import AuthenticationError
+from app.core.logging import get_logger
 from app.database.models import GitHubAccount, OAuthCredential, User
 from app.security.authentication import AuthContext, verify_bearer_token
 from app.security.encryption import SecretEncryptor
 from app.services.container import ServiceContainer
-from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
